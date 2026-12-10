@@ -7,6 +7,10 @@
  * bild i webbläsaren innan de laddas upp, så att facit alltid kan visas i full
  * storlek på sajten.
  *
+ * Facit trycks ett nummer efter korsordet. Därför har varje facit en egen
+ * rubrik (”Facit gäller korsordet i …”) som föreslås till föregående nummer
+ * och kan ändras fritt.
+ *
  * Sajten: [korsordsfacit] visar senaste facit överst och tidigare facit i ett
  * rutnät som förstoras vid klick.
  */
@@ -16,11 +20,71 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 define( 'MET_FACIT_META', 'facit_id' );
+define( 'MET_FACIT_LABEL', 'facit_rubrik' );
 
 /** Facitbildens ID för ett nummer, eller 0. */
 function met_facit_id( $post_id ) {
 	$id = (int) get_post_meta( $post_id, MET_FACIT_META, true );
 	return ( $id && wp_attachment_is_image( $id ) ) ? $id : 0;
+}
+
+/** Titeln på numret närmast före ett nummer (år, sedan nummer), eller ''. */
+function met_facit_prev_title( $post_id ) {
+	static $ids = null;
+	if ( null === $ids ) {
+		$ids = get_posts( array_merge( array(
+			'post_type'      => MET_CPT,
+			'post_status'    => array( 'publish', 'draft', 'pending', 'private', 'future' ),
+			'posts_per_page' => -1,
+			'fields'         => 'ids',
+		), met_order_args() ) );
+		$ids = array_map( 'intval', $ids );
+	}
+	$i = array_search( (int) $post_id, $ids, true );
+	if ( false === $i ) {
+		// Nytt nummer som inte sparats än: föregående är det senaste befintliga.
+		return $ids ? get_the_title( $ids[0] ) : '';
+	}
+	return isset( $ids[ $i + 1 ] ) ? get_the_title( $ids[ $i + 1 ] ) : '';
+}
+
+/**
+ * Vilket korsord facit gäller, som det visas på sajten (”Nr 3 2026”).
+ * Egen rubrik om en är sparad, annars numrets egen titel (som före 1.5.0).
+ */
+function met_facit_label( $post_id ) {
+	$label = trim( (string) get_post_meta( $post_id, MET_FACIT_LABEL, true ) );
+	return '' !== $label ? $label : get_the_title( $post_id );
+}
+
+/**
+ * Det som står i rubrikfältet i admin: den sparade rubriken, annars numrets
+ * egen titel om det redan har ett facit, annars förslaget föregående nummer.
+ */
+function met_facit_label_field( $post_id ) {
+	$label = trim( (string) get_post_meta( $post_id, MET_FACIT_LABEL, true ) );
+	if ( '' !== $label ) {
+		return $label;
+	}
+	if ( met_facit_id( $post_id ) ) {
+		return get_the_title( $post_id );
+	}
+	$prev = met_facit_prev_title( $post_id );
+	return '' !== $prev ? $prev : get_the_title( $post_id );
+}
+
+/** Sparar rubriken från ett AJAX-anrop (tom = numrets egen titel). */
+function met_facit_save_label( $post_id ) {
+	if ( ! isset( $_POST['label'] ) ) {
+		return;
+	}
+	$label = trim( sanitize_text_field( wp_unslash( $_POST['label'] ) ) );
+	$label = function_exists( 'mb_substr' ) ? mb_substr( $label, 0, 80 ) : substr( $label, 0, 80 );
+	if ( '' === $label ) {
+		delete_post_meta( $post_id, MET_FACIT_LABEL );
+	} else {
+		update_post_meta( $post_id, MET_FACIT_LABEL, $label );
+	}
 }
 
 /** Sidan där facit visas (standard: /facit-korsord/). */
@@ -102,6 +166,13 @@ function met_facit_slot_html( $post, $variant = 'row' ) {
 				<p class="met-facit-title"><strong><?php echo esc_html( $title ); ?></strong>
 				<?php if ( 'publish' !== $post->post_status ) : ?><span class="met-facit-state">(<?php echo esc_html( get_post_status_object( $post->post_status )->label ); ?>)</span><?php endif; ?></p>
 			<?php endif; ?>
+			<p class="met-facit-label">
+				<label for="met-facit-label-<?php echo (int) $post->ID; ?>">Facit gäller korsordet i</label>
+				<span class="met-facit-label__row">
+					<input type="text" id="met-facit-label-<?php echo (int) $post->ID; ?>" class="met-facit-label__input" value="<?php echo esc_attr( met_facit_label_field( $post->ID ) ); ?>" maxlength="80" autocomplete="off">
+					<button type="button" class="button met-facit-label__save"<?php echo $has ? '' : ' hidden'; ?>>Spara rubrik</button>
+				</span>
+			</p>
 			<div class="met-facit-actions">
 				<label class="button button-primary met-facit-upload">
 					<span class="met-facit-upload-label"><?php echo $has ? 'Byt facit' : 'Ladda upp facit'; ?></span>
@@ -110,7 +181,7 @@ function met_facit_slot_html( $post, $variant = 'row' ) {
 				<button type="button" class="button met-facit-library">Välj i mediabiblioteket</button>
 				<button type="button" class="button-link button-link-delete met-facit-remove"<?php echo $has ? '' : ' hidden'; ?>>Ta bort</button>
 			</div>
-			<p class="met-facit-hint">Bild (JPG, PNG) eller PDF. Du kan också dra filen hit.</p>
+			<p class="met-facit-hint">Förifyllt med numret före, eftersom facit trycks ett nummer senare. Bild (JPG, PNG) eller PDF. Du kan också dra filen hit.</p>
 			<p class="met-facit-status" aria-live="polite"></p>
 		</div>
 	</div>
@@ -135,7 +206,8 @@ function met_facit_admin_page() {
 			<?php else : ?>
 				facitsidan (lägg kortkoden <code>[korsordsfacit]</code> på en sida).
 			<?php endif; ?>
-			Det senaste facit visas överst i full storlek, tidigare facit i ett rutnät under. En PDF görs automatiskt om till en bild.</p>
+			Det senaste facit visas överst i full storlek, tidigare facit i ett rutnät under. En PDF görs automatiskt om till en bild.
+			Facit laddas upp på numret det trycks i. I fältet ”Facit gäller korsordet i” står vilket korsord det hör till, vanligtvis numret före.</p>
 
 		<?php if ( $latest ) : ?>
 			<h2>Senaste numret</h2>
@@ -191,7 +263,7 @@ function met_facit_ajax_issue() {
 }
 
 function met_facit_assign( $post_id, $att_id ) {
-	$title = get_the_title( $post_id );
+	$title = met_facit_label( $post_id );
 	update_post_meta( $post_id, MET_FACIT_META, (int) $att_id );
 	update_post_meta( $att_id, '_met_facit_for', (int) $post_id );
 	if ( ! get_post_meta( $att_id, '_wp_attachment_image_alt', true ) ) {
@@ -202,6 +274,7 @@ function met_facit_assign( $post_id, $att_id ) {
 function met_facit_ajax_done( $post_id, $message ) {
 	wp_send_json_success( array(
 		'message' => $message,
+		'label'   => met_facit_label_field( $post_id ),
 		'preview' => met_facit_preview_html( $post_id ),
 		'has'     => (bool) met_facit_id( $post_id ),
 	) );
@@ -222,7 +295,8 @@ add_action( 'wp_ajax_met_facit_upload', function () {
 	require_once ABSPATH . 'wp-admin/includes/file.php';
 	require_once ABSPATH . 'wp-admin/includes/image.php';
 
-	$title                   = get_the_title( $post_id );
+	met_facit_save_label( $post_id );
+	$title                   = met_facit_label( $post_id );
 	$_FILES['file']['name'] = 'facit-' . sanitize_title( $title ) . '.' . $check['ext'];
 	$att_id                  = media_handle_upload( 'file', $post_id, array( 'post_title' => 'Facit ' . $title ) );
 	if ( is_wp_error( $att_id ) ) {
@@ -233,7 +307,7 @@ add_action( 'wp_ajax_met_facit_upload', function () {
 		update_post_meta( $att_id, '_met_facit_source', $source );
 	}
 	met_facit_assign( $post_id, $att_id );
-	met_facit_ajax_done( $post_id, 'Facit för ' . $title . ' är uppladdat och visas på sajten.' );
+	met_facit_ajax_done( $post_id, 'Facit till korsordet i ' . $title . ' är uppladdat och visas på sajten.' );
 } );
 
 add_action( 'wp_ajax_met_facit_set', function () {
@@ -242,13 +316,29 @@ add_action( 'wp_ajax_met_facit_set', function () {
 	if ( ! $att_id || ! wp_attachment_is_image( $att_id ) ) {
 		wp_send_json_error( array( 'message' => 'Välj en bild.' ) );
 	}
+	met_facit_save_label( $post_id );
 	met_facit_assign( $post_id, $att_id );
-	met_facit_ajax_done( $post_id, 'Facit för ' . get_the_title( $post_id ) . ' är valt och visas på sajten.' );
+	met_facit_ajax_done( $post_id, 'Facit till korsordet i ' . met_facit_label( $post_id ) . ' är valt och visas på sajten.' );
+} );
+
+add_action( 'wp_ajax_met_facit_label', function () {
+	$post_id = met_facit_ajax_issue();
+	met_facit_save_label( $post_id );
+	$att_id = met_facit_id( $post_id );
+	if ( $att_id ) {
+		// Håll bildens alt-text i takt med rubriken, om den är vår egen.
+		$alt = (string) get_post_meta( $att_id, '_wp_attachment_image_alt', true );
+		if ( '' === $alt || 0 === strpos( $alt, 'Facit till korsordet i ' ) ) {
+			update_post_meta( $att_id, '_wp_attachment_image_alt', 'Facit till korsordet i ' . met_facit_label( $post_id ) );
+		}
+	}
+	met_facit_ajax_done( $post_id, 'Rubriken är sparad: ”Facit till korsordet i ' . met_facit_label( $post_id ) . '”.' );
 } );
 
 add_action( 'wp_ajax_met_facit_remove', function () {
 	$post_id = met_facit_ajax_issue();
 	delete_post_meta( $post_id, MET_FACIT_META ); // Bilden ligger kvar i mediabiblioteket.
+	delete_post_meta( $post_id, MET_FACIT_LABEL );
 	met_facit_ajax_done( $post_id, 'Facit för ' . get_the_title( $post_id ) . ' visas inte längre. Bilden finns kvar i mediabiblioteket.' );
 } );
 
@@ -285,7 +375,7 @@ function met_facit_shortcode( $atts ) {
 	foreach ( $q->posts as $p ) {
 		$fid = met_facit_id( $p->ID );
 		if ( $fid ) {
-			$items[] = array( 'post' => $p, 'img' => $fid, 'title' => get_the_title( $p ) );
+			$items[] = array( 'post' => $p, 'img' => $fid, 'title' => met_facit_label( $p->ID ) );
 		}
 	}
 	if ( ! $items ) {

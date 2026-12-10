@@ -21,6 +21,7 @@ Repot är publikt, så sajten hämtar releaser utan nyckel. Om repot görs priva
 
 ## Innehåll
 
-- `includes/facit.php` – korsordsfacit: uppladdning under E-tidningar → Korsordsfacit och kortkoden `[korsordsfacit]`.
+- `includes/facit.php` – korsordsfacit: uppladdning under E-tidningar → Korsordsfacit, egen rubrik per facit (”Facit gäller korsordet i”, förifyllt med numret före) och kortkoden `[korsordsfacit]`.
+- `assets/admin-edit.js` – fyller i Nummer och År medan rubriken skrivs (samma regler som `met_parse_title()`).
 - `assets/vendor/pdfjs/` – [PDF.js](https://github.com/mozilla/pdf.js) 3.11.174 (Apache 2.0), gör om PDF-facit till bild i webbläsaren vid uppladdning.
 - `lib/plugin-update-checker/` – [Plugin Update Checker](https://github.com/YahnisElsts/plugin-update-checker) v5.6 (MIT), sköter uppdateringarna.

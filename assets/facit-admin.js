@@ -20,7 +20,14 @@
 		$slot.toggleClass('has-facit', res.data.has);
 		$slot.find('.met-facit-remove').prop('hidden', !res.data.has);
 		$slot.find('.met-facit-upload-label').text(res.data.has ? 'Byt facit' : 'Ladda upp facit');
+		$slot.find('.met-facit-label__save').prop('hidden', !res.data.has);
+		if (typeof res.data.label === 'string') $slot.find('.met-facit-label__input').val(res.data.label);
 		setStatus($slot, res.data.message, 'success');
+	}
+
+	// Rubriken i fältet ”Facit gäller korsordet i”.
+	function label($slot) {
+		return $.trim($slot.find('.met-facit-label__input').val() || '');
 	}
 
 	function post(data) {
@@ -116,7 +123,7 @@
 			.then(function (blob) {
 				setStatus($slot, 'Laddar upp …');
 				if (!blob.name) blob.name = 'facit.jpg';
-				return post({ action: 'met_facit_upload', post_id: $slot.data('post'), file: blob });
+				return post({ action: 'met_facit_upload', post_id: $slot.data('post'), label: label($slot), file: blob });
 			})
 			.then(function (res) { done($slot, res); })
 			.catch(function (e) { busy($slot, false); setStatus($slot, e.message || 'Något gick fel.', 'error'); });
@@ -160,17 +167,35 @@
 					.then(function (blob) {
 						setStatus($slot, 'Laddar upp …');
 						blob.name = 'facit.jpg';
-						return post({ action: 'met_facit_upload', post_id: $slot.data('post'), source_pdf: att.id, file: blob });
+						return post({ action: 'met_facit_upload', post_id: $slot.data('post'), label: label($slot), source_pdf: att.id, file: blob });
 					})
 					.then(function (res) { done($slot, res); })
 					.catch(function (e) { busy($slot, false); setStatus($slot, e.message || 'Något gick fel.', 'error'); });
 			} else {
-				post({ action: 'met_facit_set', post_id: $slot.data('post'), attachment_id: att.id })
+				post({ action: 'met_facit_set', post_id: $slot.data('post'), label: label($slot), attachment_id: att.id })
 					.then(function (res) { done($slot, res); })
 					.catch(function () { busy($slot, false); setStatus($slot, 'Något gick fel.', 'error'); });
 			}
 		});
 		frame.open();
+	});
+
+	// Ändra bara rubriken på ett facit som redan är uppladdat.
+	function saveLabel($slot) {
+		if (!$slot.hasClass('has-facit') || $slot.hasClass('is-busy')) return;
+		busy($slot, true);
+		post({ action: 'met_facit_label', post_id: $slot.data('post'), label: label($slot) })
+			.then(function (res) { done($slot, res); })
+			.catch(function () { busy($slot, false); setStatus($slot, 'Något gick fel.', 'error'); });
+	}
+	$(document).on('click', '.met-facit-label__save', function () {
+		saveLabel($(this).closest('.met-facit-slot'));
+	});
+	// Enter i fältet ska spara rubriken, inte skicka hela formuläret på nummersidan.
+	$(document).on('keydown', '.met-facit-label__input', function (e) {
+		if (e.key !== 'Enter') return;
+		e.preventDefault();
+		saveLabel($(this).closest('.met-facit-slot'));
 	});
 
 	$(document).on('click', '.met-facit-remove', function () {

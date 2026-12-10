@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Tidningen M – E-tidningar
  * Description:       Egen innehållstyp för e-tidningar med ISSUU-läsare, automatiskt omslag, grid med alla nummer, korsordsfacit och import av befintliga nummer-sidor. Raderar eller ändrar aldrig befintliga sidor.
- * Version:           1.4.4
+ * Version:           1.5.0
  * Update URI:        https://github.com/daystudioab/tidningenm-etidningar
  * Requires at least: 6.0
  * Requires PHP:      7.4
@@ -32,7 +32,7 @@ if ( defined( 'STUDIODAY_GITHUB_TOKEN' ) && STUDIODAY_GITHUB_TOKEN ) {
 	$met_uppdaterare->setAuthentication( STUDIODAY_GITHUB_TOKEN );
 }
 
-define( 'MET_VERSION', '1.4.4' );
+define( 'MET_VERSION', '1.5.0' );
 define( 'MET_CPT', 'etidning' );
 define( 'MET_TAX', 'argang' );
 define( 'MET_SLUG', 'e-tidning' ); // Ger adresser som /e-tidning/nr-2-2026/
@@ -126,7 +126,7 @@ function met_register_acf_fields() {
 				'min'           => 1,
 				'max'           => 12,
 				'wrapper'       => array( 'width' => '50' ),
-				'instructions'  => 'Lämna tomt så läses det av från titeln (”Nr 3 2026”).',
+				'instructions'  => 'Fylls i automatiskt från rubriken (”Nr 3 2026”). Ändra bara om det blir fel.',
 			),
 			array(
 				'key'           => 'field_met_ar',
@@ -136,7 +136,7 @@ function met_register_acf_fields() {
 				'min'           => 1990,
 				'max'           => 2100,
 				'wrapper'       => array( 'width' => '50' ),
-				'instructions'  => 'Lämna tomt så läses det av från titeln.',
+				'instructions'  => 'Fylls i automatiskt från rubriken.',
 			),
 		),
 	) );
@@ -269,13 +269,21 @@ function met_fetch_cover( $post_id ) {
 }
 
 /**
- * Läser ut nummer och år ur en titel som ”Nr 3 2026”, ”Nr3 2026”, ”Nr 4 2025”.
+ * Läser ut nummer och år ur en titel som ”Nr 3 2026”, ”Nr3 2026”, ”Nummer 4 2025”,
+ * ”Modig 4/2026” eller ”4-2026”. Samma regler finns i assets/admin-edit.js.
  */
 function met_parse_title( $title ) {
-	if ( preg_match( '~nr\.?\s*(\d{1,2})\D+((?:19|20)\d{2})~i', $title, $m ) ) {
+	$title = (string) $title;
+	$year  = '((?:19|20)\d{2})';
+	// ”Nr 3 2026”, ”Nr. 3, 2026”, ”Nummer 3 2026”, ”#3 2026”.
+	if ( preg_match( '~(?:\bn(?:umme)?r\.?|#)\s*(\d{1,2})\D+' . $year . '~iu', $title, $m ) ) {
 		return array( 'nummer' => (int) $m[1], 'ar' => (int) $m[2] );
 	}
-	if ( preg_match( '~((?:19|20)\d{2})~', $title, $m ) ) {
+	// ”4/2026”, ”4-2026”, ”4 – 2026”, ”Modig 4 2026”.
+	if ( preg_match( '~(?<!\d)(\d{1,2})\s*[/\-–—\s]\s*' . $year . '(?!\d)~u', $title, $m ) && (int) $m[1] >= 1 && (int) $m[1] <= 12 ) {
+		return array( 'nummer' => (int) $m[1], 'ar' => (int) $m[2] );
+	}
+	if ( preg_match( '~(?<!\d)' . $year . '(?!\d)~', $title, $m ) ) {
 		return array( 'nummer' => 0, 'ar' => (int) $m[1] );
 	}
 	return array( 'nummer' => 0, 'ar' => 0 );
@@ -299,6 +307,9 @@ function met_on_save( $post_id, $post, $update ) {
 		}
 	}
 	$ar = (int) get_post_meta( $post_id, 'ar', true );
+	if ( '' !== trim( $post->post_title ) && ( ! $ar || ! (int) get_post_meta( $post_id, 'nummer', true ) ) ) {
+		met_add_notice( 'Nummer eller år kunde inte läsas av från rubriken ”' . $post->post_title . '”. Fyll i fälten Nummer och År, annars hamnar numret fel i listan.' );
+	}
 	if ( $ar && ! has_term( '', MET_TAX, $post_id ) ) {
 		wp_set_object_terms( $post_id, (string) $ar, MET_TAX );
 	}
@@ -312,18 +323,40 @@ function met_on_save( $post_id, $post, $update ) {
 	if ( $canonical && ! has_post_thumbnail( $post_id ) && empty( $GLOBALS['met_importing'] ) ) {
 		$result = met_fetch_cover( $post_id );
 		if ( is_wp_error( $result ) ) {
-			set_transient( 'met_notice_' . get_current_user_id(), $result->get_error_message() . ' Välj ett omslag manuellt under ”Omslag”.', 60 );
+			met_add_notice( $result->get_error_message() . ' Välj ett omslag manuellt under ”Omslag”.' );
 		}
 	}
 }
 
-add_action( 'admin_notices', function () {
-	$key = 'met_notice_' . get_current_user_id();
-	$msg = get_transient( $key );
-	if ( $msg ) {
-		delete_transient( $key );
-		printf( '<div class="notice notice-warning is-dismissible"><p><strong>E-tidning:</strong> %s</p></div>', esc_html( $msg ) );
+/** Sparar ett meddelande som visas för användaren när sidan laddats om. */
+function met_add_notice( $message ) {
+	$key  = 'met_notice_' . get_current_user_id();
+	$msgs = (array) get_transient( $key );
+	$msgs = array_filter( $msgs );
+	if ( ! in_array( $message, $msgs, true ) ) {
+		$msgs[] = $message;
 	}
+	set_transient( $key, $msgs, 60 );
+}
+
+add_action( 'admin_notices', function () {
+	$key  = 'met_notice_' . get_current_user_id();
+	$msgs = array_filter( (array) get_transient( $key ) );
+	if ( $msgs ) {
+		delete_transient( $key );
+		foreach ( $msgs as $msg ) {
+			printf( '<div class="notice notice-warning is-dismissible"><p><strong>E-tidning:</strong> %s</p></div>', esc_html( $msg ) );
+		}
+	}
+} );
+
+// Nummer och År fylls i direkt medan rubriken skrivs.
+add_action( 'admin_enqueue_scripts', function () {
+	$screen = get_current_screen();
+	if ( ! $screen || MET_CPT !== $screen->post_type || 'post' !== $screen->base ) {
+		return;
+	}
+	wp_enqueue_script( 'met-admin-edit', plugin_dir_url( __FILE__ ) . 'assets/admin-edit.js', array(), MET_VERSION, true );
 } );
 
 /* -------------------------------------------------------------------------
